@@ -1,7 +1,7 @@
 {
   "$schema": "./package.schema.json",
   "name": "effective-modules",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "license": "MIT",
   "description": "A more ergonomic way to write Effective code",
   "type": "module",
@@ -33,7 +33,11 @@
       "runsOn": "ubuntu-latest"
     },
     "library": {
-      "daemons": []
+      "daemons": [],
+      "copy": [
+        "README.md"
+      ],
+      "provisionWithJive": null
     }
   },
   "peerDependencies": {
@@ -44,6 +48,6 @@
     "effect": "^4.0.0",
     "lefthook": "latest",
     "typescript": "^5.9.3",
-    "jive-abstract-library": "0.2.0"
+    "jive-abstract-library": "0.16.0"
   }
 }
