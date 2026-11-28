@@ -77,7 +77,7 @@ test("construction throws expected error", async () => {
     }
   }
   await expectError(PossibleError, gen(function*() {
-    const two = yield* Two;
+    yield* Two;
   }).pipe(
     provide(TwoThrowsError.Layer)
   ));
@@ -88,7 +88,7 @@ test("construction throws expected error", async () => {
     }
   }
   await expectNoIssue(gen(function*() {
-    const two = yield* Two;
+    yield* Two;
   }).pipe(
     provide(TwoNoThrows.Layer)
   ));
@@ -116,7 +116,7 @@ test("new base class created on each implementing, uses, throws call", () => {
 test("no context or dependencies when nothing passed to uses", async () => {
   // With Throws
   class TwoWithThrows extends implementing(Two).throws<PossibleError>() implements ITwo {
-    *FinalThing(shouldError: boolean): fn.Return<string, PossibleError, never> {
+    *FinalThing(_shouldError: boolean): fn.Return<string, PossibleError, never> {
       expect((this as any).dependencies).toBeUndefined();
       expect((this as any).context).toBeUndefined();
       expect((this as any).getDependencies).toBeUndefined();
@@ -131,7 +131,7 @@ test("no context or dependencies when nothing passed to uses", async () => {
   ));
   // Without Throws
   class TwoWithoutThrows extends implementing(Two).throws<PossibleError>() implements ITwo {
-    *FinalThing(shouldError: boolean): fn.Return<string, PossibleError, never> {
+    *FinalThing(_shouldError: boolean): fn.Return<string, PossibleError, never> {
       expect((this as any).dependencies).toBeUndefined();
       expect((this as any).context).toBeUndefined();
       expect((this as any).getDependency).toBeUndefined();
@@ -146,7 +146,7 @@ test("no context or dependencies when nothing passed to uses", async () => {
   ));
   // Is defined when uses is present
   class TwoWithUses extends implementing(Two).uses(FileSystem) implements ITwo {
-    *FinalThing(shouldError: boolean): fn.Return<string, PossibleError, never> {
+    *FinalThing(_shouldError: boolean): fn.Return<string, PossibleError, never> {
       expect((this as any).dependencies).toBeDefined();
       expect((this as any).context).toBeDefined();
       expect((this as any).getDependency).toBeDefined();
@@ -165,7 +165,7 @@ test("no context or dependencies when nothing passed to uses", async () => {
 
 test("no implementation returned when passed a non dependency to getDependencies", async () => {
   class OneImplTestGetDependency extends implementing(modules.one).uses(Two, FileSystem) implements IOne {
-    *DoThing(argOne: number): fn.Return<{ hello: "world"; }, never, Two> {
+    *DoThing(_argOne: number): fn.Return<{ hello: "world"; }, never, Two> {
       // Valid dependency
       const twoFromYield = yield* Two;
       const twoFromConstruction = this.getDependency(Two);
@@ -183,7 +183,7 @@ test("no implementation returned when passed a non dependency to getDependencies
       expect((this.dependencies as any)[modules.three.key]).toBeUndefined();
       return {hello: "world"};
     }
-    *OtherThing(argTwo: string): fn.Return<void, PossibleError> {}
+    *OtherThing(_argTwo: string): fn.Return<void, PossibleError> {}
   }
   await expectNoIssue(gen(function*() {
     const one = yield* modules.one;
@@ -201,7 +201,7 @@ test("no implementation returned when passed a non dependency to getDependencies
 test("mockLayer some methods defined some not", async () => {
   // Off of implementing
   const mockedOneDirectImplementing = implementing(modules.one).mockLayer({
-    *DoThing(argOne) {
+    *DoThing(_argOne) {
       return {hello: 'world'};
     }
   });

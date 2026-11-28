@@ -204,6 +204,8 @@ function createModule<Interface, Dependencies extends readonly Service<any, any>
           return createModule(module, dependencies, throwsSet);
         }
       }
+      // A second `uses` is not offered: one call names every dependency.
+      return undefined;
     }
     static get throws() {
       if (!throwsSet) {
@@ -211,6 +213,8 @@ function createModule<Interface, Dependencies extends readonly Service<any, any>
           return createModule(module, dependencies, true);
         }
       }
+      // A second `throws` is not offered, as with `uses`.
+      return undefined;
     }
   }
 }

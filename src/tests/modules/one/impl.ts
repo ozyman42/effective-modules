@@ -1,6 +1,6 @@
 import { log, catchTag, succeed, provide, fn } from "../../effect";
 import { implementing, effunct, type Initialize } from "../../..";
-import { modules, Module } from "..";
+import { modules } from "..";
 import { OtherError, PossibleError } from "../../errors";
 import { type IOne } from "./interface";
 import { Two } from "../two/interface";
@@ -24,18 +24,18 @@ export class OneImpl extends implementing(modules.one).uses(Two, modules.three).
     });
   }
 
-  *DoThing(argOne: number): fn.Return<{ hello: "world"; }, never, Two> {
+  *DoThing(_argOne: number): fn.Return<{ hello: "world"; }, never, Two> {
     yield* log("do thing");
     const two = yield* Two;
     const three = this.getDependency(modules.three);
     yield* log("yielded module two", `and three's ${yield* three.hello()}`);
     const result = yield* effunct(two.FinalThing)(true).pipe(
-      catchTag("PossibleError", err => succeed("caught & handled"))
+      catchTag("PossibleError", () => succeed("caught & handled"))
     );
     yield* log("DoThing", result);
     return {hello: "world"};
   }
-  *OtherThing(argTwo: string): fn.Return<void, PossibleError> {
+  *OtherThing(_argTwo: string): fn.Return<void, PossibleError> {
     const item = yield* this.confirmYieldItem();
     const item2 = yield* effunct(this.confirmYieldItem)();
     yield* log("OtherThing", item, item2);
