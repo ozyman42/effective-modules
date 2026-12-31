@@ -1,5 +1,5 @@
 import { log, type fn } from "../../effect";
-import { implementing } from "../../.."
+import { implementing } from "../../..";
 import { PossibleError } from "../../errors";
 import { Two, type ITwo } from "./interface";
 
@@ -11,5 +11,5 @@ export class TwoImpl extends implementing(Two).throws<PossibleError>() implement
       return yield* new PossibleError();
     }
     return "final thing";
-  } 
+  }
 }

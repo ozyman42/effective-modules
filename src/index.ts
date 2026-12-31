@@ -4,6 +4,7 @@ import {
   gen,
   dieMessage,
   type Service,
+  type Key,
   isService,
   makeService,
   type Context,
@@ -18,51 +19,55 @@ import {
   none,
   isNone,
   some,
-  type ServiceClass
+  isObject,
+  type ServiceClass,
 } from "./effect";
 
-type ExtractDependenciesObject<Services extends readonly Service<any, any>[]> =
-  Services extends readonly []
-    ? {}
-    : Simplify<UnionToIntersection<{
-        [K in keyof Services]:
-          Services[K] extends Service<infer Id extends string, infer Interface>
-            ? { readonly [P in Id]: Interface }
-            :
-          Services[K] extends ServiceClass<any, infer Id, infer Interface>
-            ? { readonly [P in Id]: Interface }
-            :
-          never
-      }[number]>>;
-
-type ExtractContext<Services extends readonly Service<any, any>[]> = Services[number]["Identifier"];
-
-type GeneratedEffect<EffectGenerator extends fn.Return<any, any, any>> =
-  EffectGenerator extends fn.Return<infer A, infer E, infer R> ?
-    Effect<A, E, R> : never;
-
-export const effunct: <EffectGeneratorFn extends (...args: any) => fn.Return<any, any, any>> (generatorFn: EffectGeneratorFn) => (...args: Parameters<EffectGeneratorFn>) => GeneratedEffect<ReturnType<EffectGeneratorFn>> = generatorFn => {
-  return fn(generatorFn.name)(generatorFn) as any;
+/**
+ * A service of any identifier and shape: what `implementing` and `.uses` take. A `Service` both takes and returns its
+ * shape, so no `Service<…>` accepts every service. This asks for a key with a service's own two methods, and never says
+ * what they take, so a plain `Key` is still refused.
+ */
+interface AnyService extends Key<unknown, unknown> {
+  readonly of: (self: never) => unknown;
+  readonly context: (self: never) => unknown;
 }
 
-type ModuleImplInstance<MaybeDependencies extends Maybe<Service<any, any>[]> = None> = 
-  MaybeDependencies extends None ?
-    {}
-    :
-    {
-      readonly getDependency: <Dependency extends ExtractMaybeVal<MaybeDependencies>[number]> (dependency: Dependency) => Dependency["Service"];
+type ExtractDependenciesObject<Services extends readonly Key<unknown, unknown>[]> = Services extends readonly []
+  ? Record<string, never>
+  : Simplify<
+      UnionToIntersection<
+        {
+          [K in keyof Services]: Services[K] extends Service<infer Id extends string, infer Interface>
+            ? { readonly [P in Id]: Interface }
+            : Services[K] extends ServiceClass<infer _Self, infer Id, infer Interface>
+              ? { readonly [P in Id]: Interface }
+              : never;
+        }[number]
+      >
+    >;
+
+type ExtractContext<Services extends readonly Key<unknown, unknown>[]> = Services[number]["Identifier"];
+
+type GeneratedEffect<EffectGenerator> = EffectGenerator extends fn.Return<infer A, infer E, infer R> ? Effect<A, E, R> : never;
+
+export function effunct<EffectGeneratorFn extends (...args: never) => fn.Return<unknown, unknown, unknown>>(
+  generatorFn: EffectGeneratorFn,
+): EffectGeneratorFn extends (...args: infer Args) => infer EffectGenerator ? (...args: Args) => GeneratedEffect<EffectGenerator> : never;
+// `fn` infers from the constraint of a type parameter, never from the parameter itself, so the compiler can't relate what
+// it returns to the parameters and the generator of the function given. caller-contract.test.ts pins the public type
+// (FinalThingEffect), and the tests that yield or pipe what effunct returns check that it is the effect.
+export function effunct(generatorFn: (...args: never) => fn.Return<unknown, unknown, unknown>): unknown {
+  return fn(generatorFn.name)(generatorFn);
+}
+
+type ModuleImplInstance<MaybeDependencies extends Maybe<Key<unknown, unknown>[]> = None> = MaybeDependencies extends None
+  ? object
+  : {
+      readonly getDependency: <Dependency extends ExtractMaybeVal<MaybeDependencies>[number]>(dependency: Dependency) => Dependency["Service"];
       readonly dependencies: ExtractDependenciesObject<ExtractMaybeVal<MaybeDependencies>>;
       readonly context: Context<ExtractContext<ExtractMaybeVal<MaybeDependencies>>>;
-    }
-
-function getContext<Dependencies extends readonly Service<any, any>[] = []>(dependencies: Dependencies, dependenciesObject: ExtractDependenciesObject<Dependencies>): Context<ExtractContext<Dependencies>> {
-  let context = emptyContext();
-  for (const dependency of dependencies) {
-    const impl = (dependenciesObject as any)[dependency.key];
-    context = context.pipe(addToContext(dependency, impl));
-  }
-  return context as any;
-}
+    };
 
 export enum EffectiveModulesErrorReason {
   ContextNotInitialized = "ContextNotInitialized",
@@ -73,261 +78,256 @@ export enum EffectiveModulesErrorReason {
   PassedNothingToUses = "PassedNothingToUses",
   PassedNonTagToUses = "PassedNonTagToUses",
   PassedNonTagToImplementing = "PassedNonTagToImplementing",
-  PassedNonStringEnumToInterfaces = "PassedNonStringEnumToInterfaces"
+  PassedNonStringEnumToInterfaces = "PassedNonStringEnumToInterfaces",
 }
 
 export class EffectiveModulesError extends Error {
-  constructor(public readonly reason: EffectiveModulesErrorReason, reasonMessage: string) {
+  constructor(
+    public readonly reason: EffectiveModulesErrorReason,
+    reasonMessage: string,
+  ) {
     super(`Module construction failure. ${reasonMessage}`);
   }
 }
 
-function createModule<Interface, Dependencies extends readonly Service<any, any>[] = [], InitializerError = never>(module: Service<any, Interface>, dependencies: Dependencies, throwsSet: boolean = false) {
-  return class Module {
-    private initializedContext: Option<Context<ExtractContext<Dependencies>>> = none();
-    get context (): Context<ExtractContext<Dependencies>> {
-      if (dependencies.length === 0) return undefined as any;
-      if (isNone(this.initializedContext))
-        throw new EffectiveModulesError(
-          EffectiveModulesErrorReason.ContextNotInitialized,
-          "Context not initialized. Initialization must be done via Layer construction."
-        );
-      return this.initializedContext.value;
-    };
-    private initializedDependencies: Option<ExtractDependenciesObject<Dependencies>> = none();
-    get dependencies (): ExtractDependenciesObject<Dependencies> {
-      if (dependencies.length === 0) return undefined as any;
-      if (isNone(this.initializedDependencies))
-        throw new EffectiveModulesError(
-          EffectiveModulesErrorReason.DependenciesNotInitialized,
-          "Dependencies not initialized. Initialization must be done via Layer construction."
-        );
-      else return this.initializedDependencies.value;
+/** What a module's layer resolved for it: the dependencies, by key, and a context holding them. */
+interface ResolvedDependencies {
+  readonly dependencies: Readonly<Record<PropertyKey, unknown>>;
+  readonly context: Context<never>;
+}
+
+/** Runs while a module's layer is built, and returns its dependencies by key. */
+type Initializer = () => fn.Return<unknown, unknown, unknown>;
+
+/** Binds each method of the instance's own class to it, so a method can be passed around without its instance. */
+function bindMethods(instance: object): void {
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(instance))) {
+    const member: unknown = Reflect.get(instance, name);
+    if (typeof member === "function" && name !== "constructor") {
+      const boundMember: unknown = member.bind(instance);
+      Object.assign(instance, { [name]: boundMember });
     }
-    get getDependency () {
-      if (dependencies.length === 0) return undefined;
-      if (isNone(this.initializedDependencies))
+  }
+}
+
+/**
+ * The superclass `implementing`, `.uses` and `.throws` return. Its types are loose on purpose: `implementing` gives
+ * it the exact public type, `ModuleSuperClass`, which no runtime class can be checked against.
+ */
+function createModule(module: Key<unknown, unknown>, dependencies: ReadonlyArray<Key<unknown, unknown>>, throwsSet: boolean) {
+  function* resolveFromLayer(): fn.Return<Readonly<Record<string, unknown>>, never, unknown> {
+    const resolved: Record<string, unknown> = {};
+    for (const dependency of dependencies) {
+      resolved[dependency.key] = yield* dependency;
+    }
+    return resolved;
+  }
+
+  function resolve(provided: unknown): ResolvedDependencies {
+    const providedDependencies: Readonly<Record<PropertyKey, unknown>> = isObject(provided) ? provided : {};
+    for (const dependency of dependencies) {
+      if (!(dependency.key in providedDependencies)) {
         throw new EffectiveModulesError(
-          EffectiveModulesErrorReason.DependenciesNotInitialized,
-          "Dependencies not initialized. Initialization must be done via Layer construction."
+          EffectiveModulesErrorReason.CustomInitializerMissingDependencies,
+          `Module ${module.key} supposedly uses ${dependency.key}, but initializer provides no implementation for this`,
         );
-      else {
-        return (dependency: Service<any, any>) => {
-          const toReturn =  (this.initializedDependencies as any).value[dependency.key];
-          return toReturn;
-        }
       }
     }
-    constructor(private initializer?: () => fn.Return<ExtractDependenciesObject<Dependencies>, InitializerError, ExtractContext<Dependencies>>) {
-      if (new.target === Module) {
+    return {
+      dependencies: providedDependencies,
+      context: dependencies.reduce<Context<never>>(
+        (context, dependency) => addToContext(context, dependency, providedDependencies[dependency.key]),
+        emptyContext(),
+      ),
+    };
+  }
+
+  class Module {
+    protected maybeResolved: Option<ResolvedDependencies> = none();
+    constructor(private readonly initializer: Initializer = resolveFromLayer) {
+      if (new.target === Superclass) {
         throw new EffectiveModulesError(
           EffectiveModulesErrorReason.TryingToInstantiateSuperclass,
-          `You must extend the module superclass. You cannot initialize it directly.`
+          `You must extend the module superclass. You cannot initialize it directly.`,
         );
       }
     }
-    static get Layer(): Layer<(typeof module)["Identifier"], InitializerError, ExtractContext<Dependencies>> {
-      const self = this;
-      return layerFromEffect(module, gen(function*() {
-        const instance = new self();
-        if (instance.initializer) {
-          const dependenciesObj = yield* instance.initializer();
-          if (dependencies.length) {
-            // Validate dependencies
-            for (const dependency of dependencies) {
-              if (!(dependency.key in dependenciesObj)) {
-                throw new EffectiveModulesError(
-                  EffectiveModulesErrorReason.CustomInitializerMissingDependencies,
-                  `Module ${module.key} supposedly uses ${dependency.key}, but initializer provides no implementation for this`
-                );
-              }
-            }
-            instance.initializedDependencies = some(dependenciesObj);
-            instance.initializedContext = some(getContext(dependencies, dependenciesObj));
+    static get Layer(): Layer<unknown, unknown, unknown> {
+      const construct = () => new this();
+      return layerFromEffect(
+        module,
+        gen(function* () {
+          const instance = construct();
+          const provided = yield* instance.initializer();
+          if (dependencies.length > 0) {
+            instance.maybeResolved = some(resolve(provided));
           }
-        } else {
-          if (dependencies.length) {
-            const dependenciesObj: ExtractDependenciesObject<Dependencies> = {} as any;
-            for (const requirement of dependencies) {
-              (dependenciesObj as any)[requirement.key] = yield* requirement;
-            }
-            instance.initializedDependencies = some(dependenciesObj);
-            instance.initializedContext = some(getContext(dependencies, dependenciesObj));
-          }
-        }
-        // Auto bind
-        const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(instance))
-            .filter(prop => typeof (instance as any)[prop] === 'function' && prop !== 'constructor');
-        for (const method of methods) {
-          (instance as any)[method] = (instance as any)[method].bind(instance);
-        }
-        return instance as any;
-      }));
+          bindMethods(instance);
+          return instance;
+        }),
+      );
     }
-    static mockLayer(partialImpl?: Partial<Interface>): Layer<(typeof module)["Identifier"], never, never> {
-      const impl: Interface = new Proxy(partialImpl ?? {}, {
+    static mockLayer(partialImpl: object = {}): Layer<unknown> {
+      const impl = new Proxy(partialImpl, {
         get(target, prop, receiver) {
           if (prop in receiver) {
             return Reflect.get(target, prop, receiver);
           }
-          return fn(function*() {
+          return fn(function* () {
             return yield* dieMessage(`Property ${prop.toString()} not implemented on mock for ${module.key}`);
           });
-        }
-      }) as Interface;
+        },
+      });
       return layerFromImpl(module, impl);
     }
-    static get uses() {
-      if (!dependencies.length) {
-        return (...dependencies: Service<any, any>[]) => {
-          if (dependencies.length === 0) {
-            throw new EffectiveModulesError(
-              EffectiveModulesErrorReason.PassedNothingToUses,
-              `Cannot pass 0 dependencies to uses helper`
-            )
-          }
-          // Ensure that each thing passed in as an actual context tag
-          for (const dependency of dependencies) {
-            if (dependency.key === module.key) {
-              throw new EffectiveModulesError(
-                EffectiveModulesErrorReason.TryingToCreateModuleDependingOnItself,
-                `Trying to create module depending on itself: ${module.key}`
-              )
-            }
-            if (!isService(dependency)) {
-              throw new EffectiveModulesError(
-                EffectiveModulesErrorReason.PassedNonTagToUses,
-                `Detected non-tag passed into uses: ${dependency.key}`
-              );
-            }
-          }
-          return createModule(module, dependencies, throwsSet);
-        }
-      }
-      // A second `uses` is not offered: one call names every dependency.
-      return undefined;
+  }
+
+  // Only a module that uses something has these, as its public type says.
+  class ModuleWithDependencies extends Module {
+    get context(): Context<never> {
+      if (isNone(this.maybeResolved))
+        throw new EffectiveModulesError(
+          EffectiveModulesErrorReason.ContextNotInitialized,
+          "Context not initialized. Initialization must be done via Layer construction.",
+        );
+      return this.maybeResolved.value.context;
     }
-    static get throws() {
-      if (!throwsSet) {
-        return () => {
-          return createModule(module, dependencies, true);
-        }
-      }
-      // A second `throws` is not offered, as with `uses`.
-      return undefined;
+    get dependencies(): Readonly<Record<PropertyKey, unknown>> {
+      if (isNone(this.maybeResolved))
+        throw new EffectiveModulesError(
+          EffectiveModulesErrorReason.DependenciesNotInitialized,
+          "Dependencies not initialized. Initialization must be done via Layer construction.",
+        );
+      return this.maybeResolved.value.dependencies;
+    }
+    get getDependency(): (dependency: Key<unknown, unknown>) => unknown {
+      const resolvedDependencies = this.dependencies;
+      return (dependency) => resolvedDependencies[dependency.key];
     }
   }
+
+  function uses(...usedDependencies: ReadonlyArray<Key<unknown, unknown>>) {
+    if (usedDependencies.length === 0) {
+      throw new EffectiveModulesError(EffectiveModulesErrorReason.PassedNothingToUses, `Cannot pass 0 dependencies to uses helper`);
+    }
+    // Ensure that each thing passed in as an actual context tag
+    for (const dependency of usedDependencies) {
+      if (dependency.key === module.key) {
+        throw new EffectiveModulesError(
+          EffectiveModulesErrorReason.TryingToCreateModuleDependingOnItself,
+          `Trying to create module depending on itself: ${module.key}`,
+        );
+      }
+      if (!isService(dependency)) {
+        throw new EffectiveModulesError(EffectiveModulesErrorReason.PassedNonTagToUses, `Detected non-tag passed into uses: ${dependency.key}`);
+      }
+    }
+    return createModule(module, usedDependencies, throwsSet);
+  }
+
+  const Superclass = dependencies.length === 0 ? Module : ModuleWithDependencies;
+  // One call names every dependency, and one call every error, so a second `uses` or `throws` is not offered.
+  if (dependencies.length === 0) {
+    Object.defineProperty(Superclass, "uses", { configurable: true, value: uses });
+  }
+  if (!throwsSet) {
+    Object.defineProperty(Superclass, "throws", { configurable: true, value: () => createModule(module, dependencies, true) });
+  }
+  return Superclass;
 }
 
-type ExtractMaybeVal<M extends Maybe<any>> = M extends Some<infer T> ? T : never;
-type None = {has: false};
-type Some<T> = {has: true; type: T};
+type ExtractMaybeVal<M extends Maybe<unknown>> = M extends Some<infer T> ? T : never;
+type None = { has: false };
+type Some<T> = { has: true; type: T };
 type Maybe<T> = None | Some<T>;
 
-type CustomInitializerReturn<
-  MaybeRequirements extends Maybe<Service<any, any>[]> = None,
-  MaybeError extends Maybe<any> = None
-> = fn.Return<
-  MaybeRequirements extends None ?
-    void : ExtractDependenciesObject<ExtractMaybeVal<MaybeRequirements>>,
-  MaybeError extends None ?
-    never : ExtractMaybeVal<MaybeError>, 
-  MaybeRequirements extends None ?
-    never : ExtractContext<ExtractMaybeVal<MaybeRequirements>>
+type CustomInitializerReturn<MaybeRequirements extends Maybe<Key<unknown, unknown>[]> = None, MaybeError extends Maybe<unknown> = None> = fn.Return<
+  MaybeRequirements extends None ? void : ExtractDependenciesObject<ExtractMaybeVal<MaybeRequirements>>,
+  MaybeError extends None ? never : ExtractMaybeVal<MaybeError>,
+  MaybeRequirements extends None ? never : ExtractContext<ExtractMaybeVal<MaybeRequirements>>
 >;
 
 type ModuleSuperClassConstructor<
-  Module extends Service<any, any>,
-  MaybeRequirements extends Maybe<Service<any, any>[]> = None,
-  MaybeError extends Maybe<any> = None
-> = 
-  (
-    abstract new (
-      initializer?: () => CustomInitializerReturn<MaybeRequirements, MaybeError>
-    ) => ModuleImplInstance<MaybeRequirements>
-  ) &
-  {
-    Layer: Layer<
-      Module["Identifier"],
-      MaybeError extends None ?
-        never : ExtractMaybeVal<MaybeError>,
-      MaybeRequirements extends None ?
-        never : ExtractContext<ExtractMaybeVal<MaybeRequirements>>
-    >
-    /**
-     * Similar to Effect platform's [layerNoOp](https://effect.website/docs/platform/file-system/) method, where all
-     * members are methods which return a die by default unless overwritten by the provided partial impl.
-     * The layerNoOp for the platform services are hand-written whereas this method uses a Proxy for each member as
-     * the module shape cannot be known at runtime. The implementation provided by mockLayer assumes all instance members
-     * are functions which return an effect. If that's not the case make sure to explicitly mock that behavior.
-     * 
-     * @param partialImpl 
-     */
-    mockLayer(partialImpl?: Partial<Module["Service"]>): Layer<Module["Identifier"], never, never>
-  }
-
+  Module extends Key<unknown, unknown>,
+  MaybeRequirements extends Maybe<Key<unknown, unknown>[]> = None,
+  MaybeError extends Maybe<unknown> = None,
+> =
+  // A subclass calls `super()` or `super(initializer)`. The signature with the initializer is last, so that it is the one
+  // `ConstructorParameters` reads.
+  (abstract new () => ModuleImplInstance<MaybeRequirements>) &
+    (abstract new (initializer: () => CustomInitializerReturn<MaybeRequirements, MaybeError>) => ModuleImplInstance<MaybeRequirements>) & {
+      Layer: Layer<
+        Module["Identifier"],
+        MaybeError extends None ? never : ExtractMaybeVal<MaybeError>,
+        MaybeRequirements extends None ? never : ExtractContext<ExtractMaybeVal<MaybeRequirements>>
+      >;
+      /**
+       * Similar to Effect platform's [layerNoOp](https://effect.website/docs/platform/file-system/) method, where all
+       * members are methods which return a die by default unless overwritten by the provided partial impl.
+       * The layerNoOp for the platform services are hand-written whereas this method uses a Proxy for each member as
+       * the module shape cannot be known at runtime. The implementation provided by mockLayer assumes all instance members
+       * are functions which return an effect. If that's not the case make sure to explicitly mock that behavior.
+       */
+      mockLayer(): Layer<Module["Identifier"], never, never>;
+      /**
+       * The same, with the members `partialImpl` gives implemented as given. `Name` is inferred from its keys, as React
+       * types `setState`, so each method's parameters are typed from the module, and a member the module lacks is refused.
+       */
+      mockLayer<Name extends keyof Module["Service"]>(partialImpl: Pick<Module["Service"], Name>): Layer<Module["Identifier"], never, never>;
+    };
 
 type ModuleSuperClass<
-  Module extends Service<any, any>,
-  MaybeDependencies extends Maybe<Service<any, any>[]> = None,
-  MaybeError extends Maybe<any> = None
-> = 
-  ModuleSuperClassConstructor<Module, MaybeDependencies, MaybeError>
-  & (
-    MaybeDependencies extends None ?
-      {
-        uses: <
-          FirstDependency extends Service<any, any>,
-          OtherDependencies extends Service<any, any>[] = []
-        >(
+  Module extends Key<unknown, unknown>,
+  MaybeDependencies extends Maybe<Key<unknown, unknown>[]> = None,
+  MaybeError extends Maybe<unknown> = None,
+> = ModuleSuperClassConstructor<Module, MaybeDependencies, MaybeError> &
+  (MaybeDependencies extends None
+    ? {
+        uses: <FirstDependency extends AnyService, OtherDependencies extends AnyService[] = []>(
           // Require at least one dependency if uses is invoked, also prevent inputs from being same as Module
           first: FirstDependency & (FirstDependency extends Module ? never : FirstDependency),
           ...others: {
-            [K in keyof OtherDependencies]: OtherDependencies[K] extends Module ? never : OtherDependencies[K]
+            [K in keyof OtherDependencies]: OtherDependencies[K] extends Module ? never : OtherDependencies[K];
           }
-        ) => ModuleSuperClass<Module, Some<[FirstDependency, ...OtherDependencies]>, MaybeError>
+        ) => ModuleSuperClass<Module, Some<[FirstDependency, ...OtherDependencies]>, MaybeError>;
       }
-      :
-      {}
-  )
-  & (
-    MaybeError extends None ?
-      {throws: <Error = never> () => ModuleSuperClass<Module, MaybeDependencies, Some<Error>>}
-      :
-      {}
-  );
+    : unknown) &
+  (MaybeError extends None ? { throws: <Error = never>() => ModuleSuperClass<Module, MaybeDependencies, Some<Error>> } : unknown);
 
-export const implementing: <Module extends Service<any, any>> (module: Module) => ModuleSuperClass<Module> = (module) => {
+export function implementing<Module extends AnyService>(module: Module): ModuleSuperClass<Module>;
+// No runtime class can be checked against ModuleSuperClass, a type computed from the module and from what `.uses` and
+// `.throws` are given. caller-contract.test.ts pins that type (PublicTypes), and the tests in both test files build and
+// run modules through it.
+export function implementing(module: Key<unknown, unknown>): object {
   if (!isService(module)) {
-    throw new EffectiveModulesError(
-      EffectiveModulesErrorReason.PassedNonTagToImplementing,
-      `Detected non-tag passed into Implementing: ${module.key}`
-    );
+    throw new EffectiveModulesError(EffectiveModulesErrorReason.PassedNonTagToImplementing, `Detected non-tag passed into Implementing: ${module.key}`);
   }
-  return createModule(module, []) as any;
+  return createModule(module, [], false);
 }
 
-type StringEnum<Enum extends string> = {[key in Enum]: key};
+type StringEnum<Enum extends string> = { [key in Enum]: key };
 
-export function interfaces<ModuleKeysEnum extends string, Interfaces extends {[moduleKey in ModuleKeysEnum]: any}>(moduleKeysEnum: StringEnum<ModuleKeysEnum>): {[moduleKey in ModuleKeysEnum]: Service<moduleKey, Interfaces[moduleKey]>} {
+export function interfaces<ModuleKeysEnum extends string, Interfaces extends { [moduleKey in ModuleKeysEnum]: unknown }>(
+  moduleKeysEnum: StringEnum<ModuleKeysEnum>,
+): { [moduleKey in ModuleKeysEnum]: Service<moduleKey, Interfaces[moduleKey]> };
+// Object.fromEntries returns a record keyed by any string, which the compiler can't relate to the enum's own keys or to
+// the interface each one names. caller-contract.test.ts pins the type (`typeof modules`), and every test that yields a
+// module from `modules` checks the tag each key holds.
+export function interfaces(moduleKeysEnum: Readonly<Record<string, string>>): object {
   // Verify input integrity
   for (const [k, v] of Object.entries(moduleKeysEnum)) {
     if (k !== v) {
-      throw new EffectiveModulesError(
-        EffectiveModulesErrorReason.PassedNonStringEnumToInterfaces,
-        `In module keys enum, key '${k}' not equal to value '${v}'`
-      );
+      throw new EffectiveModulesError(EffectiveModulesErrorReason.PassedNonStringEnumToInterfaces, `In module keys enum, key '${k}' not equal to value '${v}'`);
     }
   }
-  return Object.fromEntries(Object.keys(moduleKeysEnum)
-    .map(k => [k, makeService(k)])) as any;
+  return Object.fromEntries(Object.keys(moduleKeysEnum).map((k) => [k, makeService(k)]));
 }
 
-export type Initialize<Module extends {Layer: Layer<any, any, any>, new(): {} | {dependencies: any}}> =
-  Module["Layer"] extends Layer<any, infer Error, infer Requirements> ?
-    InstanceType<Module> extends {dependencies: any} ?
-      fn.Return<InstanceType<Module>["dependencies"], Error, Requirements> :
-      fn.Return<void, Error, Requirements> :
-    never;
+export type Initialize<Module extends { Layer: Layer<never, unknown, unknown>; new (): object }> =
+  Module["Layer"] extends Layer<never, infer Error, infer Requirements>
+    ? InstanceType<Module> extends { dependencies: unknown }
+      ? fn.Return<InstanceType<Module>["dependencies"], Error, Requirements>
+      : fn.Return<void, Error, Requirements>
+    : never;
 
 export type EffectGen<A, E = never, R = never> = fn.Return<A, E, R>;

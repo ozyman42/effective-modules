@@ -13,40 +13,36 @@ export class OneImpl extends implementing(modules.one).uses(Two, modules.three).
   }
 
   constructor() {
-    super(function*(): Initialize<typeof OneImpl> {
+    super(function* (): Initialize<typeof OneImpl> {
       yield* log("Running initializer for module one");
       const three = yield* modules.three;
       yield* log(`Three says ${yield* three.hello()}`);
       return {
         TWO: yield* Two,
-        three
-      }
+        three,
+      };
     });
   }
 
-  *DoThing(_argOne: number): fn.Return<{ hello: "world"; }, never, Two> {
+  *DoThing(_argOne: number): fn.Return<{ hello: "world" }, never, Two> {
     yield* log("do thing");
     const two = yield* Two;
     const three = this.getDependency(modules.three);
     yield* log("yielded module two", `and three's ${yield* three.hello()}`);
-    const result = yield* effunct(two.FinalThing)(true).pipe(
-      catchTag("PossibleError", () => succeed("caught & handled"))
-    );
+    const result = yield* effunct(two.FinalThing)(true).pipe(catchTag("PossibleError", () => succeed("caught & handled")));
     yield* log("DoThing", result);
-    return {hello: "world"};
+    return { hello: "world" };
   }
   *OtherThing(_argTwo: string): fn.Return<void, PossibleError> {
     const item = yield* this.confirmYieldItem();
     const item2 = yield* effunct(this.confirmYieldItem)();
     yield* log("OtherThing", item, item2);
-    const {hello} = yield* effunct(this.DoThing)(item).pipe(provide(this.context));
+    const { hello } = yield* effunct(this.DoThing)(item).pipe(provide(this.context));
     yield* log(`got ${hello}`);
     yield* log("now directly call two");
     const result = yield* this.dependencies.TWO.FinalThing(false);
     yield* log(`Got ${result} from two`);
-    yield* effunct(this.two.FinalThing)(true).pipe(
-      catchTag("PossibleError", e => log(`Got error ${e} from two`))
-    )
+    yield* effunct(this.two.FinalThing)(true).pipe(catchTag("PossibleError", (e) => log(`Got error ${e} from two`)));
   }
 
   private *confirmYieldItem() {
