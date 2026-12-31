@@ -20,4 +20,6 @@ jobs:
   pipeline:
     name: Pipeline
     uses: jive-sh/jive/.github/workflows/reusable-pipeline.yml@main
-    secrets: inherit
+    # `secrets: inherit` stops at the organization of the shared pipeline, jive-sh, so this passes them as one.
+    secrets:
+      SECRETS: ${{ toJSON(secrets) }}
