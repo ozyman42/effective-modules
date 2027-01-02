@@ -12,8 +12,6 @@
     "jive:cicd:deploy:plan": "jive-library cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-library cicd upload-artifacts",
     "jive:cicd:deploy": "jive-library cicd deploy",
-    "build:local": "bun ../jive-abstract-library/src/entrypoints/jive-library.ts cicd build",
-    "deploy:local": "JIVE_DEPLOY_ENVIRONMENT=local JIVE_PIPELINE_CONTEXT='{\"provider\": \"Github\", \"repository\": {\"owner\": \"ozyman42\", \"name\": \"effective-modules\"}, \"sourceBranch\": \"local\", \"sourceCommitSha\": \"\", \"event\": {\"type\": \"DIRECT_WORKFLOW_RUN\"}}' bun ../jive-abstract-library/src/entrypoints/jive-library.ts cicd deploy",
     "test": "bun test src",
     "prepare": "[ \"$CI\" = \"true\" ] || lefthook install"
   },
